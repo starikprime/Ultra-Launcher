@@ -6,6 +6,17 @@
 
 Ultra Launcher is a Windows game launcher with two cores. The project prioritizes consistent frame times and practical graphics settings for low-end PCs. The entire release is in beta. Crashes, visual artifacts, and hardware incompatibilities are possible. Performance depends on your hardware, drivers, and settings.
 
+## Download Ultra Launcher 1.5.0 Beta
+
+| File | Download |
+| --- | --- |
+| Windows x64 installer | [Download Setup](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta/UltraLauncher-1.5.0-Private-Full-Setup-x64.exe) |
+| Windows x64 portable build | [Download portable ZIP](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta/UltraLauncher-1.5.0-Private-Full-RTX-GTX10.zip) |
+| R3 source package | [Download source archive](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta/UltraLauncher-1.5.0-Core-Names-R3-Source.zip) |
+| SHA-256 checksums | [Download checksum file](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta/RELEASE-SHA256SUMS.txt) |
+
+[Release notes](../../releases/tag/v1.5.0-beta) · **Pre-release**
+
 ## Choose a package
 
 | Use case | File or mode |
@@ -15,7 +26,7 @@ Ultra Launcher is a Windows game launcher with two cores. The project prioritize
 | Standard mode | **Ultra Core** is the default core at `UltraCore/UltraCore.exe`. |
 | Test on a GeForce GTX 10 card | **Ultra Core GTX (Experimental)** is at `GTX10/Core/UltraCoreGTX.exe`. Enable it in the launcher after the compatibility check. |
 
-See [Releases](../../releases) for available downloads. You need a compatible game installation. Game files and user data are separate from the launcher.
+You need a compatible game installation. Game files and user data are separate from the launcher.
 
 ## Before you start
 
