@@ -15,7 +15,19 @@ Ultra Launcher is a Windows game launcher with two cores. The project prioritize
 | R3 source package | [Download source archive](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta/UltraLauncher-1.5.0-Core-Names-R3-Source.zip) |
 | SHA-256 checksums | [Download checksum file](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta/RELEASE-SHA256SUMS.txt) |
 
-[Release notes](../../releases/tag/v1.5.0-beta) · **Pre-release**
+[Release notes](https://github.com/starikprime/Ultra-Launcher/releases/tag/v1.5.0-beta) · **Pre-release**
+
+## Browse the source
+
+| Path | Contents |
+| --- | --- |
+| [full/launcher](./full/launcher/) | Ultra Launcher interface and Windows application |
+| [rtx](./rtx/) | Ultra Core source snapshot |
+| [pascal](./pascal/) | Experimental Ultra Core GTX source |
+| [components](./components/) | GTX compatibility components and diagnostics |
+| [notices](./notices/) | Upstream credits and third-party notices |
+| [BUILDING.md](./BUILDING.md) | Build and verification instructions |
+| [CHANGES-AND-SOURCES.md](./CHANGES-AND-SOURCES.md) | Changes in R3 and source provenance |
 
 ## Choose a package
 

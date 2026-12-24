@@ -1,0 +1,1410 @@
+diff --git a/crates/larp-gpu/src/overlay.rs b/crates/larp-gpu/src/overlay.rs
+--- a/crates/larp-gpu/src/overlay.rs
++++ b/crates/larp-gpu/src/overlay.rs
+@@ -16,6 +16,10 @@
+ //! uploaded by its own worker, so a present only records the copy.
+ 
+ mod font;
++#[cfg(windows)]
++mod smooth;
++#[cfg(windows)]
++mod ultra;
+ pub mod perf;
+ 
+ use std::sync::{Mutex, OnceLock};
+@@ -45,6 +49,12 @@ pub enum Band {
+     Plain,
+     /// The panel's title row.
+     Title,
++    /// Equal-width settings tabs. The active tab carries a coloured underline.
++    Tabs { active: usize },
++    /// A secondary in-menu region for headings, help and key hints.
++    Detail,
++    /// One half of the two-row, three-cell performance summary.
++    Tiles { labels: bool },
+     /// The row the cursor is on.
+     Selected,
+     /// A menu row with an inline track between two grid columns. The mark
+@@ -232,9 +242,7 @@ impl Look {
+ }
+ 
+ /// Theme palette for all in-game overlays (F9 performance HUD, F10 settings
+-/// menu, and pipeline compilation banner). Mirrors the VODKA launcher's CSS
+-/// design tokens (`launcher/src/theme.css`), defaulting to **Ember** (dark
+-/// volcanic charcoal & orange) and overridable via `LARP_OVERLAY_THEME`.
++/// menu, and pipeline compilation banner). Matches Ultra Launcher. An explicit theme override is still honored.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ struct OverlayPalette {
+     bg: [u8; 3],
+@@ -300,20 +308,21 @@ impl OverlayPalette {
+         danger: [0xbf, 0x75, 0x75],
+     };
+ 
+-    const PAPER: Self = Self {
+-        bg: [0xf7, 0xf6, 0xf3],
+-        bg_elevated: [0xfd, 0xfd, 0xfc],
+-        surface: [0xef, 0xed, 0xe8],
+-        surface_hover: [0xe5, 0xe2, 0xdb],
+-        border: [0xde, 0xdb, 0xd4],
+-        border_strong: [0xb5, 0xb0, 0xa6],
+-        fg: [0x14, 0x14, 0x13],
+-        fg_muted: [0x52, 0x50, 0x4c],
+-        fg_subtle: [0x82, 0x7f, 0x78],
+-        accent: [0x14, 0x14, 0x13],
+-        ok: [0x3f, 0x6b, 0x4b],
+-        warn: [0x8f, 0x6c, 0x2e],
+-        danger: [0x94, 0x3d, 0x3d],
++    // Matches the Ultra Launcher dark frame and pink navigation accent.
++    const ULTRA: Self = Self {
++        bg: [0x10, 0x0e, 0x1e],
++        bg_elevated: [0x1d, 0x17, 0x2d],
++        surface: [0x22, 0x1d, 0x34],
++        surface_hover: [0x32, 0x2c, 0x44],
++        border: [0x36, 0x2e, 0x48],
++        border_strong: [0x55, 0x4b, 0x64],
++        fg: [0xfa, 0xf8, 0xff],
++        fg_muted: [0xb3, 0xad, 0xc8],
++        fg_subtle: [0x8e, 0x85, 0xa2],
++        accent: [0xff, 0x51, 0xa4],
++        ok: [0x44, 0xf6, 0xeb],
++        warn: [0xff, 0xc6, 0x7d],
++        danger: [0xff, 0x76, 0x89],
+     };
+ 
+     const ZINC: Self = Self {
+@@ -368,7 +377,8 @@ impl OverlayPalette {
+         match name.trim().to_ascii_lowercase().as_str() {
+             "ember" => Some(Self::EMBER),
+             "obsidian" => Some(Self::OBSIDIAN),
+-            "paper" => Some(Self::PAPER),
++            // Existing Ultra Launcher profiles store this theme as "paper".
++            "paper" | "ultra" => Some(Self::ULTRA),
+             "zinc" => Some(Self::ZINC),
+             "chalk" => Some(Self::CHALK),
+             "ink" => Some(Self::INK),
+@@ -377,7 +387,7 @@ impl OverlayPalette {
+     }
+ 
+     fn parse(spec: &str) -> Self {
+-        let mut p = Self::EMBER;
++        let mut p = Self::ULTRA;
+         for part in spec.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+             if let Some((key, val)) = part.split_once('=') {
+                 if key.eq_ignore_ascii_case("preset") {
+@@ -426,7 +436,7 @@ fn palette() -> &'static OverlayPalette {
+             .ok()
+             .filter(|s| !s.trim().is_empty())
+             .map(|s| OverlayPalette::parse(&s))
+-            .unwrap_or(OverlayPalette::EMBER)
++            .unwrap_or(OverlayPalette::ULTRA)
+     })
+ }
+ 
+@@ -438,6 +448,14 @@ pub(crate) fn ok_rgb() -> [u8; 3] {
+     palette().ok
+ }
+ 
++pub(crate) fn warn_rgb() -> [u8; 3] {
++    palette().warn
++}
++
++pub(crate) fn danger_rgb() -> [u8; 3] {
++    palette().danger
++}
++
+ pub(crate) fn free_rgb() -> [u8; 3] {
+     palette().border_strong
+ }
+@@ -467,6 +485,7 @@ fn tone(t: Tone) -> [u8; 3] {
+ fn row_height(band: &Band, look: &Look) -> u32 {
+     match band {
+         Band::Title => TITLE_H,
++        Band::Tabs { .. } | Band::Detail | Band::Tiles { .. } => look.row,
+         Band::Rule => RULE_H,
+         Band::Bars(_) | Band::Head => 2 * look.row,
+         Band::Meter { thick, .. } => u32::from(*thick) + 3,
+@@ -543,6 +562,15 @@ pub(crate) struct Picture {
+ /// text keeps its shape at a scale that is not whole; at a whole scale
+ /// every pixel is covered wholly or not at all.
+ fn raster(panel: &Panel, look: Look) -> Picture {
++    raster_with_font(panel, look, true)
++}
++
++fn rounded_strips(h: u32) -> [(u32, u32, u32); 7] {
++    [(0, 1, 5), (1, 2, 3), (2, 5, 1), (5, h-5, 0),
++     (h-5, h-2, 1), (h-2, h-1, 3), (h-1, h, 5)]
++}
++
++fn raster_with_font(panel: &Panel, look: Look, _allow_smooth: bool) -> Picture {
+     let p = palette();
+     let (w, h) = size(panel, &look);
+     let px = |v: u32| look.px(v);
+@@ -559,7 +587,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
+         }
+     };
+     if look.border {
+-        fill(0, 0, width, one, p.border_strong);
++        fill(0, 0, width, one, p.border);
+         fill(0, height - one, width, height, p.border_strong);
+         fill(0, 0, one, height, p.border_strong);
+         fill(width - one, 0, width, height, p.border_strong);
+@@ -568,6 +596,8 @@ fn raster(panel: &Panel, look: Look) -> Picture {
+     // Text, drawn once the bands are down: column, top before scaling, the
+     // glyphs' size (1, or 2 for a head row's first span), text, colour.
+     let mut texts: Vec<(u32, u32, u32, &str, [u8; 3])> = Vec::new();
++    #[cfg(windows)]
++    let mut smooth_runs = Vec::new();
+     for row in &panel.rows {
+         let rh = row_height(&row.band, &look);
+         let (y0, y1) = (px(y), px(y + rh));
+@@ -576,10 +606,37 @@ fn raster(panel: &Panel, look: Look) -> Picture {
+                 fill(one, y0, width - one, y1, p.bg_elevated);
+                 fill(one, y1.saturating_sub(one), width - one, y1, p.border);
+             }
++            Band::Tabs { active } => {
++                let left = px(look.margin);
++                let right = px(w - look.margin);
++                fill(left, y0, right, y1, p.bg_elevated);
++                if let Some(span) = row.spans.get(*active) {
++                    let col = u32::from(span.column);
++                    let end = col + span.text.chars().count() as u32;
++                    let x0 = px(look.margin + col.saturating_sub(1) * CELL_W);
++                    let x1 = px(look.margin + (end + 1) * CELL_W).min(right);
++                    let stripe = px(2).max(1);
++                    fill(x0, y0, x1, y1, p.selected_band());
++                    fill(x0, y1.saturating_sub(stripe), x1, y1, p.accent);
++                }
++            }
++            Band::Detail => {
++                fill(px(look.margin / 2), y0, px(w - look.margin / 2), y1, p.bg_elevated);
++            }
++            Band::Tiles { labels } => {
++                for i in 0..3 {
++                    let left = look.margin + u32::from(panel.columns) * i * CELL_W / 3;
++                    let right = look.margin + u32::from(panel.columns) * (i + 1) * CELL_W / 3;
++                    fill(px(left), y0, px(right.saturating_sub(4)), y1, p.surface);
++                    if *labels {
++                        fill(px(left), y0, px(right.saturating_sub(4)), y0 + one, p.border_strong);
++                    }
++                }
++            }
+             Band::Selected | Band::Slider { selected: true, .. } => {
+                 let left = px(look.margin / 2);
+                 let right = width.saturating_sub(left);
+-                fill(left, y0, right, y1, p.selected_band());
++                fill(left, y0 + one, right, y1.saturating_sub(one), p.selected_band());
+                 fill(left, y0, left + px(3).max(1), y1, p.accent);
+             }
+             Band::Rule => {
+@@ -643,13 +700,65 @@ fn raster(panel: &Panel, look: Look) -> Picture {
+                 (true, _) => (1, first + 14),
+                 (false, _) => (1, first),
+             };
+-            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
++            let colour = tone(span.tone);
++            texts.push((u32::from(span.column), at, big, span.text.as_str(), colour));
++            #[cfg(windows)]
++            {
++                use smooth::Align;
++                let x = |col: u32| px(look.margin + col * CELL_W).min(width);
++                let columns = u32::from(panel.columns);
++                let (left, right, align) = match &row.band {
++                    Band::Tabs { .. } | Band::Tiles { .. } => {
++                        let count = row.spans.len() as u32;
++                        let start = columns * n as u32 / count;
++                        let end = columns * (n as u32 + 1) / count;
++                        (x(start), x(end).saturating_sub(px(4)), Align::Center)
++                    }
++                    _ => {
++                        let col = u32::from(span.column);
++                        let next = row.spans.get(n + 1).map_or(columns, |s| u32::from(s.column));
++                        let aligned = if col + span.text.chars().count() as u32 == columns {
++                            Align::Right
++                        } else { Align::Left };
++                        (x(col), x(next).saturating_sub(px(2)), aligned)
++                    }
++                };
++                smooth_runs.push(smooth::Run {
++                    bounds: [left, y0, right, y1.min(height)],
++                    text: span.text.as_str(),
++                    colour,
++                    style: if big == 2 { 2 } else if matches!(span.tone, Tone::Heading | Tone::Value) { 1 } else { 0 },
++                    align,
++                });
++            }
+         }
+         y += rh;
+     }
+     if look.border {
+         let stripe = px(2).max(1);
+-        fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
++        fill(one, one, px(48).min(width.saturating_sub(one)), (one + stripe).min(height), p.accent);
++    }
++    #[cfg(windows)]
++    if _allow_smooth {
++        let mut labels = Vec::new();
++        if *p == OverlayPalette::ULTRA && panel.rows.first().is_some_and(|r| r.band == Band::Title) {
++            ultra::decorate(panel, &look, &mut pixels, &mut smooth_runs, &mut labels);
++        }
++        if look.border && *p == OverlayPalette::ULTRA && width >= 32 && height >= 16 {
++            for (start, end, cut) in rounded_strips(height) {
++                for y in start..end {
++                    let line = &mut pixels[(y*width) as usize..((y+1)*width) as usize];
++                    let edge = if y == 1 || y == height-2 { 3 } else { 1 };
++                    if cut > 0 {
++                        line[cut as usize..(cut+edge) as usize].fill([128,98,152]);
++                        line[(width-cut-edge) as usize..(width-cut) as usize].fill([128,98,152]);
++                    }
++                }
++            }
++        }
++        if smooth::draw(&mut pixels, width, height, look.scale, &smooth_runs) {
++            return Picture { width, height, pixels };
++        }
+     }
+     for (column, top, big, text, colour) in texts {
+         for (i, c) in text.chars().enumerate() {
+@@ -1106,9 +1215,9 @@ mod theme_tests {
+     fn small_f9_glyphs_keep_the_last_partial_column() {
+         let look = Look::corner(0.5625); // 75% at 96 DPI.
+         let mut panel = Panel { columns: 5, rows: vec![Row { band: Band::Plain, spans: vec![] }] };
+-        let blank = raster(&panel, look);
++        let blank = raster_with_font(&panel, look, false);
+         panel.rows[0].spans.push(Span { column: 2, text: "H".into(), tone: Tone::Text });
+-        let image = raster(&panel, look);
++        let image = raster_with_font(&panel, look, false);
+         let x = look.px(look.margin + 2 * CELL_W + 1) + 5;
+         assert!((0..image.height).any(|y| {
+             let i = (y * image.width + x) as usize;
+@@ -1149,9 +1258,9 @@ mod theme_tests {
+     #[test]
+     fn overlay_palette_parses_presets_and_token_overrides() {
+         assert_eq!(OverlayPalette::parse("ember"), OverlayPalette::EMBER);
+-        assert_eq!(OverlayPalette::parse("paper"), OverlayPalette::PAPER);
++        assert_eq!(OverlayPalette::parse("paper"), OverlayPalette::ULTRA);
+         assert_eq!(OverlayPalette::parse("ink"), OverlayPalette::INK);
+-        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::EMBER);
++        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::ULTRA);
+ 
+         let custom = OverlayPalette::parse("obsidian;accent=#ff5500;bg=#101010;ok=#00ff88");
+         assert_eq!(custom.bg, [0x10, 0x10, 0x10]);
+diff --git a/crates/larp-gpu/src/overlay/font.rs b/crates/larp-gpu/src/overlay/font.rs
+--- a/crates/larp-gpu/src/overlay/font.rs
++++ b/crates/larp-gpu/src/overlay/font.rs
+@@ -110,6 +110,80 @@ pub(crate) const HEIGHT: usize = 9;
+ /// The glyph of `c` as rows of bits (bit 4 the left column), a box for
+ /// what the font does not have.
+ fn rows(c: char) -> [u8; HEIGHT] {
++    match c {
++        'А' => return [14, 17, 17, 31, 17, 17, 17, 0, 0],
++        'а' => return [0, 0, 14, 1, 15, 17, 15, 0, 0],
++        'Б' => return [31, 16, 16, 30, 17, 17, 30, 0, 0],
++        'б' => return [1, 14, 16, 30, 17, 17, 14, 0, 0],
++        'В' => return [30, 17, 17, 30, 17, 17, 30, 0, 0],
++        'в' => return [0, 0, 30, 17, 30, 17, 30, 0, 0],
++        'Г' => return [31, 16, 16, 16, 16, 16, 16, 0, 0],
++        'г' => return [0, 0, 31, 16, 16, 16, 16, 0, 0],
++        'Д' => return [7, 9, 9, 9, 9, 17, 31, 17, 0],
++        'д' => return [0, 0, 14, 10, 10, 10, 31, 17, 0],
++        'Е' => return [31, 16, 16, 30, 16, 16, 31, 0, 0],
++        'е' => return [0, 0, 14, 17, 31, 16, 14, 0, 0],
++        'Ё' => return [10, 0, 31, 16, 30, 16, 31, 0, 0],
++        'ё' => return [10, 0, 14, 17, 31, 16, 14, 0, 0],
++        'Ж' => return [21, 21, 21, 14, 21, 21, 21, 0, 0],
++        'ж' => return [0, 0, 21, 21, 14, 21, 21, 0, 0],
++        'З' => return [30, 1, 1, 14, 1, 1, 30, 0, 0],
++        'з' => return [0, 0, 30, 1, 14, 1, 30, 0, 0],
++        'И' => return [17, 17, 19, 21, 25, 17, 17, 0, 0],
++        'и' => return [0, 0, 17, 19, 21, 25, 17, 0, 0],
++        'Й' => return [10, 4, 17, 19, 21, 25, 17, 0, 0],
++        'й' => return [10, 4, 17, 19, 21, 25, 17, 0, 0],
++        'К' => return [17, 18, 20, 24, 20, 18, 17, 0, 0],
++        'к' => return [0, 0, 18, 20, 24, 20, 18, 0, 0],
++        'Л' => return [7, 9, 9, 9, 9, 9, 17, 0, 0],
++        'л' => return [0, 0, 7, 9, 9, 9, 17, 0, 0],
++        'М' => return [17, 27, 21, 21, 17, 17, 17, 0, 0],
++        'м' => return [0, 0, 17, 27, 21, 17, 17, 0, 0],
++        'Н' => return [17, 17, 17, 31, 17, 17, 17, 0, 0],
++        'н' => return [0, 0, 17, 17, 31, 17, 17, 0, 0],
++        'О' => return [14, 17, 17, 17, 17, 17, 14, 0, 0],
++        'о' => return [0, 0, 14, 17, 17, 17, 14, 0, 0],
++        'П' => return [31, 17, 17, 17, 17, 17, 17, 0, 0],
++        'п' => return [0, 0, 31, 17, 17, 17, 17, 0, 0],
++        'Р' => return [30, 17, 17, 30, 16, 16, 16, 0, 0],
++        'р' => return [0, 0, 30, 17, 17, 17, 30, 16, 16],
++        'С' => return [14, 17, 16, 16, 16, 17, 14, 0, 0],
++        'с' => return [0, 0, 14, 17, 16, 17, 14, 0, 0],
++        'Т' => return [31, 4, 4, 4, 4, 4, 4, 0, 0],
++        'т' => return [0, 0, 31, 4, 4, 4, 4, 0, 0],
++        'У' => return [17, 17, 17, 15, 1, 1, 14, 0, 0],
++        'у' => return [0, 0, 17, 17, 17, 17, 15, 1, 14],
++        'Ф' => return [4, 14, 21, 21, 21, 14, 4, 0, 0],
++        'ф' => return [0, 4, 14, 21, 21, 21, 14, 4, 4],
++        'Х' => return [17, 17, 10, 4, 10, 17, 17, 0, 0],
++        'х' => return [0, 0, 17, 10, 4, 10, 17, 0, 0],
++        'Ц' => return [18, 18, 18, 18, 18, 18, 31, 1, 0],
++        'ц' => return [0, 0, 18, 18, 18, 18, 31, 1, 0],
++        'Ч' => return [17, 17, 17, 15, 1, 1, 1, 0, 0],
++        'ч' => return [0, 0, 17, 17, 15, 1, 1, 0, 0],
++        'Ш' => return [21, 21, 21, 21, 21, 21, 31, 0, 0],
++        'ш' => return [0, 0, 21, 21, 21, 21, 31, 0, 0],
++        'Щ' => return [21, 21, 21, 21, 21, 21, 31, 1, 0],
++        'щ' => return [0, 0, 21, 21, 21, 21, 31, 1, 0],
++        'Ъ' => return [24, 8, 8, 14, 9, 9, 14, 0, 0],
++        'ъ' => return [0, 0, 24, 8, 14, 9, 14, 0, 0],
++        'Ы' => return [17, 17, 17, 29, 19, 19, 29, 0, 0],
++        'ы' => return [0, 0, 17, 17, 29, 19, 29, 0, 0],
++        'Ь' => return [16, 16, 16, 30, 17, 17, 30, 0, 0],
++        'ь' => return [0, 0, 16, 16, 30, 17, 30, 0, 0],
++        'Э' => return [14, 17, 1, 7, 1, 17, 14, 0, 0],
++        'э' => return [0, 0, 14, 17, 7, 17, 14, 0, 0],
++        'Ю' => return [18, 21, 21, 29, 21, 21, 18, 0, 0],
++        'ю' => return [0, 0, 18, 21, 29, 21, 18, 0, 0],
++        'Я' => return [15, 17, 17, 15, 5, 9, 17, 0, 0],
++        'я' => return [0, 0, 15, 17, 15, 9, 17, 0, 0],
++        '—' | '–' => return rows('-'),
++        '«' => return rows('<'),
++        '»' => return rows('>'),
++        '×' => return rows('x'),
++        '…' => return [0,0,0,0,0,0,21,0,0],
++        _ => {}
++    }
+     let code = c as u32;
+     if !(0x20..0x7F).contains(&code) {
+         return [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F, 0, 0];
+diff --git a/crates/larp-gpu/src/overlay/smooth.rs b/crates/larp-gpu/src/overlay/smooth.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/larp-gpu/src/overlay/smooth.rs
+@@ -0,0 +1,130 @@
++//! Windows vector fonts for the in-game display. The pixel font in the parent
++//! remains a fallback when a device context cannot be created.
++use std::ffi::c_void;
++use std::ptr::null_mut;
++
++type Handle = *mut c_void;
++#[repr(C)]
++struct BitmapInfo {
++    size: u32, width: i32, height: i32, planes: u16, depth: u16,
++    compression: u32, bytes: u32, xppm: i32, yppm: i32,
++    colours: u32, important: u32, first_colour: u32,
++}
++#[repr(C)]
++struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
++
++#[link(name = "gdi32")]
++unsafe extern "system" {
++    fn CreateCompatibleDC(dc: Handle) -> Handle;
++    fn DeleteDC(dc: Handle) -> i32;
++    fn CreateDIBSection(dc: Handle, info: *const BitmapInfo, usage: u32, bits: *mut Handle,
++        section: Handle, offset: u32) -> Handle;
++    fn SelectObject(dc: Handle, object: Handle) -> Handle;
++    fn DeleteObject(object: Handle) -> i32;
++    fn CreateFontW(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32,
++        italic: u32, underline: u32, strikeout: u32, charset: u32, out_precision: u32,
++        clip_precision: u32, quality: u32, pitch_and_family: u32, face: *const u16) -> Handle;
++    fn SetBkMode(dc: Handle, mode: i32) -> i32;
++    fn SetTextColor(dc: Handle, color: u32) -> u32;
++    fn GdiFlush() -> i32;
++}
++#[link(name = "user32")]
++unsafe extern "system" {
++    fn DrawTextW(dc: Handle, text: *const u16, count: i32, rect: *mut Rect, format: u32) -> i32;
++}
++
++#[derive(Clone, Copy)]
++pub(super) enum Align { Left, Center, Right }
++pub(super) struct Run<'a> {
++    pub(super) bounds: [u32; 4],
++    pub(super) text: &'a str,
++    pub(super) colour: [u8; 3],
++    pub(super) style: usize, // normal / semibold / headline
++    pub(super) align: Align,
++}
++
++pub(super) fn draw(pixels: &mut [[u8; 3]], width: u32, height: u32, scale: f32, runs: &[Run<'_>]) -> bool {
++    let (Ok(w), Ok(h)) = (i32::try_from(width), i32::try_from(height)) else { return false; };
++    let Some(bytes) = pixels.len().checked_mul(4) else { return false; };
++    if w == 0 || h == 0 || bytes > isize::MAX as usize { return false; }
++    let desc = BitmapInfo {
++        size: 40, width: w, height: -h, planes: 1, depth: 32, compression: 0,
++        bytes: 0, xppm: 0, yppm: 0, colours: 0, important: 0, first_colour: 0,
++    };
++    let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
++    // Own the DC and all selected GDI objects for this one raster pass.
++    // None of these handles survives the call or crosses threads.
++    unsafe {
++        let dc = CreateCompatibleDC(null_mut());
++        if dc.is_null() { return false; }
++        let mut bits = null_mut();
++        let bitmap = CreateDIBSection(dc, &desc, 0, &mut bits, null_mut(), 0);
++        if bitmap.is_null() || bits.is_null() {
++            if !bitmap.is_null() { DeleteObject(bitmap); }
++            DeleteDC(dc);
++            return false;
++        }
++        let old_bitmap = SelectObject(dc, bitmap);
++        if old_bitmap.is_null() || old_bitmap as isize == -1 {
++            DeleteObject(bitmap);
++            DeleteDC(dc);
++            return false;
++        }
++        let styles = [
++            (17.0, 400), (17.0, 600), (35.0, 700), // standard, semibold, large
++            (20.0, 900), (17.0, 600),              // italic Ultra wordmark
++            (54.0, 800), (21.0, 700), (16.0, 400), (23.0, 800),
++        ];
++        let count = 1 + runs.iter().map(|run| run.style).max().unwrap_or(0);
++        let fonts = styles.into_iter().take(count).enumerate().map(|(index, (size, weight))| {
++            let italic = u32::from(matches!(index, 3 | 4));
++            CreateFontW(-((size * scale).round() as i32).max(8), 0, 0, 0, weight,
++                italic, 0, 0, 1, 0, 0, 4, 0, face.as_ptr())
++        }).collect::<Vec<_>>();
++        let result = if fonts.iter().all(|f| !f.is_null()) {
++            let old_font = SelectObject(dc, fonts[0]);
++            if old_font.is_null() || old_font as isize == -1 {
++                false
++            } else {
++                let rgb = bits.cast::<u8>();
++                {
++                    let dib = std::slice::from_raw_parts_mut(rgb, bytes);
++                    for (dst, &[r,g,b]) in dib.chunks_exact_mut(4).zip(pixels.iter()) {
++                        dst.copy_from_slice(&[b,g,r,0]);
++                    }
++                }
++                SetBkMode(dc, 1);
++                let mut wide = Vec::<u16>::new();
++                let mut font_style = 0usize;
++                for run in runs {
++                    let [left, top, right, bottom] = run.bounds;
++                    if left >= right || top >= bottom || run.text.is_empty() { continue; }
++                    if font_style != run.style {
++                        SelectObject(dc, fonts[run.style]);
++                        font_style = run.style;
++                    }
++                    let mut rect = Rect { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 };
++                    let [r,g,b] = run.colour;
++                    SetTextColor(dc, u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16));
++                    wide.clear();
++                    wide.extend(run.text.encode_utf16());
++                    let alignment = match run.align { Align::Left => 0, Align::Center => 1, Align::Right => 2 };
++                    // Single line, vertical centre, literal ampersands and ellipsis on overflow.
++                    DrawTextW(dc, wide.as_ptr(), wide.len() as i32, &mut rect, alignment | 4 | 32 | 0x800 | 0x8000);
++                }
++                GdiFlush();
++                let dib = std::slice::from_raw_parts(rgb.cast_const(), bytes);
++                for (dst, src) in pixels.iter_mut().zip(dib.chunks_exact(4)) {
++                    *dst = [src[2], src[1], src[0]];
++                }
++                SelectObject(dc, old_font);
++                true
++            }
++        } else { false };
++        for font in fonts { if !font.is_null() { DeleteObject(font); } }
++        SelectObject(dc, old_bitmap);
++        DeleteObject(bitmap);
++        DeleteDC(dc);
++        result
++    }
++}
+diff --git a/crates/larp-gpu/src/overlay/ultra.rs b/crates/larp-gpu/src/overlay/ultra.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/larp-gpu/src/overlay/ultra.rs
+@@ -0,0 +1,326 @@
++//! Ultra overlay skin. All coordinates use the original panel grid so mouse
++//! hit tests, DPI fitting, warnings and keyboard navigation stay in sync.
++use super::{
++    Band, Look, Panel, Tone, blend, row_height,
++    smooth::{Align::*, Run},
++};
++
++type Colour = [u8; 3];
++const WHITE: Colour = [251, 248, 255];
++const DIM: Colour = [202, 184, 222];
++const PINK: Colour = [255, 42, 139];
++const CYAN: Colour = [0, 237, 254];
++const BASE: Colour = [17, 12, 30];
++const LINE: Colour = [66, 48, 85];
++
++fn grouped(text: &str) -> String {
++    let mut out = String::new();
++    for (i, c) in text.chars().enumerate() {
++        if i > 0 && (text.len() - i) % 3 == 0 && text.bytes().all(|b| b.is_ascii_digit()) {
++            out.push(' ');
++        }
++        out.push(c);
++    }
++    out
++}
++
++pub(super) fn decorate<'a>(
++    panel: &'a Panel,
++    look: &Look,
++    pixels: &mut [Colour],
++    runs: &mut Vec<Run<'a>>,
++    labels: &'a mut Vec<String>,
++) {
++    let (w, h) = super::size(panel, look);
++    let px = |v| look.px(v);
++    let width = px(w).max(1);
++    let m = look.margin;
++    let r = w - m;
++    let compact = matches!(panel.rows.get(1).map(|row| &row.band), Some(Band::Head));
++    let menu = matches!(panel.rows.get(1).map(|row| &row.band), Some(Band::Tabs { .. }));
++    let shader = panel.rows[0]
++        .spans
++        .first()
++        .is_some_and(|s| s.text.contains("ШЕЙДЕРЫ"));
++    if !(compact || menu || shader) {
++        return;
++    }
++    let mut rect = |x: u32, y: u32, end: u32, bottom: u32, col: Colour| {
++        let l = px(x).min(width);
++        let right = px(end).min(width);
++        if l >= right {
++            return;
++        }
++        for line in px(y)..px(bottom).min(px(h)) {
++            let start = (line * width) as usize;
++            pixels[start + l as usize..start + right as usize].fill(col);
++        }
++    };
++    let count = panel
++        .rows
++        .iter()
++        .find(|row| shader && row.spans.len() == 2 && row.spans[0].text == "Готово")
++        .map(|row| {
++            row.spans[1]
++                .text
++                .split(" / ")
++                .map(grouped)
++                .collect::<Vec<_>>()
++                .join(" / ")
++        });
++    labels.push(count.unwrap_or_default());
++    let selected = panel
++        .rows
++        .iter()
++        .find(|row| row.band == Band::Selected)
++        .and_then(|row| row.spans.get(1))
++        .filter(|s| s.tone == Tone::Value && !s.text.starts_with('<'));
++    labels.push(selected.map_or_else(String::new, |s| format!("‹  {}  ›", s.text)));
++    let mut extra = Vec::new();
++    let mut text = |x, y, right, bottom, s: &'a str, style, colour, align| {
++        extra.push(Run {
++            bounds: [px(x), px(y), px(right), px(bottom)],
++            text: s,
++            style,
++            colour,
++            align,
++        });
++    };
++    let head = &panel.rows[0];
++    let end = 1 + super::TITLE_H;
++    runs.retain(|a| a.bounds[1] >= px(end));
++    rect(1, 1, w - 1, end, BASE);
++    rect(m, end - 1, r, end, LINE);
++    rect(5, 0, 45, 3, PINK);
++    for j in 0..18 {
++        let x = m + (17 - j) / 3;
++        rect(x, 8 + j, x + if j >= 13 { 12 } else { 8 }, 9 + j, CYAN);
++        rect(x + if j >= 13 { 11 } else { 13 }, 8 + j, x + 21, 9 + j, PINK);
++    }
++    text(m + 34, 1, m + 104, end, "ULTRA", 3, WHITE, Left);
++    if !shader {
++        text(m + 105, 2, m + 215, end, "LAUNCHER", 4, WHITE, Left);
++    }
++    if menu {
++        rect(m + 224, 7, m + 225, 28, LINE);
++        text(m + 244, 1, r - 65, end, "Настройки", 6, WHITE, Left);
++        rect(r - 48, 5, r, 30, DIM);
++        rect(r - 47, 6, r - 1, 29, BASE);
++        text(r - 48, 5, r, 30, "F10", 1, DIM, Center);
++    } else {
++        if shader {
++            rect(m + 117, 8, m + 118, 27, LINE);
++            text(m + 132, 1, r - 75, end, "ШЕЙДЕРЫ", 3, WHITE, Left);
++        }
++        if let Some(value) = head.spans.get(1) {
++            text(
++                r - 72,
++                1,
++                r,
++                end,
++                value.text.trim(),
++                if shader { 8 } else { 1 },
++                if shader { PINK } else { DIM },
++                Right,
++            );
++        }
++    }
++    if compact {
++        let spans = &panel.rows[1].spans;
++        let fps = spans.first().map_or("-", |s| s.text.as_str());
++        let shown = spans.iter().find(|s| s.text.starts_with('('));
++        let ms = spans
++            .iter()
++            .find(|s| s.text.ends_with(" ms"))
++            .map_or("—".into(), |s| s.text.replace(" ms", " мс").replace('.', ","));
++        labels.push(ms);
++        let y = end;
++        let bottom = y + 2 * look.row;
++        runs.retain(|a| a.bounds[1] >= px(bottom));
++        let split = m + 144;
++        rect(split, y + 5, split + 1, bottom - 2, LINE);
++        let count = fps.len() as u32;
++        let unit = m + if count >= 3 { 88 } else { count * 31 + 5 };
++        text(
++            m,
++            y,
++            unit,
++            bottom,
++            fps,
++            if count >= 3 { 2 } else { 5 },
++            WHITE,
++            Left,
++        );
++        text(
++            unit,
++            if shown.is_some() { y } else { y + 14 },
++            split - 2,
++            if shown.is_some() { y + 23 } else { bottom },
++            "FPS",
++            1,
++            WHITE,
++            Left,
++        );
++        if let Some(v) = shown {
++            text(unit, y + 20, split - 1, bottom, &v.text, 7, CYAN, Left);
++        }
++        let mid = y + look.row;
++        text(split + 12, y, r - 90, mid, "Время кадра", 7, DIM, Left);
++        text(r - 90, y, r, mid, &labels[2], 1, PINK, Right);
++        text(split + 12, mid, r - 90, bottom, "1% low", 7, DIM, Left);
++        if let Some(graph) = panel.rows.get(2) {
++            if let Some(low) = graph.spans.first() {
++                text(r - 90, mid, r, bottom, &low.text, 1, WHITE, Right);
++            }
++            if let Band::Bars(bars) = &graph.band {
++                let base = bottom + 2 * look.row;
++                rect(m, bottom, r, base, BASE);
++                let mut prev = None;
++                for x in m..r {
++                    if bars.is_empty() {
++                        break;
++                    }
++                    let t = (x - m) as f32 / (r - m - 1) as f32 * (bars.len() - 1) as f32;
++                    let i = t as usize;
++                    let a = bars[i].0 as f32;
++                    let b = bars[(i + 1).min(bars.len() - 1)].0 as f32;
++                    let point = base - 4 - ((a + (b - a) * t.fract()) * 0.14) as u32;
++                    for j in point..base {
++                        rect(
++                            x,
++                            j,
++                            x + 1,
++                            j + 1,
++                            blend(BASE, PINK, 0.38 * (base - j) as f32 / (base - point) as f32),
++                        );
++                    }
++                    let last = prev.unwrap_or(point);
++                    rect(x, point.min(last), x + 1, point.max(last) + 2, PINK);
++                    prev = Some(point);
++                }
++            }
++        }
++    }
++    let mut y = end;
++    let mut offset = 0;
++    for row in panel.rows.iter().skip(1) {
++        let b = y + row_height(&row.band, look);
++        let n = if matches!(row.band, Band::Bars(_) | Band::Meter { .. })
++            || (compact && row.band == Band::Head)
++        {
++            0
++        } else {
++            row.spans.len()
++        };
++        let Some(items) = runs.get_mut(offset..offset + n) else {
++            return;
++        };
++        offset += n;
++        match &row.band {
++            Band::Tabs { active } if n > 0 => {
++                rect(m, y, r, b, [39, 29, 55]);
++                let tab = (r - m) / n as u32;
++                let x = m + tab * (*active as u32);
++                rect(x + tab / 5, b - 3, x + tab - tab / 5, b, PINK);
++                for (i, item) in items.iter_mut().enumerate() {
++                    item.colour = if i == *active { PINK } else { DIM };
++                    item.style = if i == *active { 6 } else { 0 };
++                }
++            }
++            Band::Selected if menu => {
++                for x in m / 2..w - m / 2 {
++                    rect(
++                        x,
++                        y,
++                        x + 1,
++                        b,
++                        blend([97, 29, 69], [46, 27, 56], x as f32 / w as f32),
++                    );
++                }
++                if let Some(value) = items.get_mut(1).filter(|_| !labels[1].is_empty()) {
++                    value.text = &labels[1];
++                    value.colour = PINK;
++                }
++            }
++            Band::Tiles { labels } => {
++                rect(m, y, r, b, [43, 31, 59]);
++                for i in 1..3 {
++                    let x = m + i * (r - m) / 3;
++                    rect(
++                        x,
++                        y + if *labels { 4 } else { 0 },
++                        x + 1,
++                        b - if *labels { 0 } else { 4 },
++                        [82, 63, 105],
++                    );
++                }
++                for item in items {
++                    item.colour = if *labels { DIM } else { WHITE };
++                    item.style = if *labels { 7 } else { 1 };
++                }
++            }
++            Band::Plain if shader && n == 1 && row.spans[0].tone == Tone::Text => {
++                let item = &mut items[0];
++                item.bounds[0] = px(m + 27);
++                item.style = 1;
++                // Cache reads and compilation can run concurrently.
++                let colour = if y == end
++                    && panel
++                        .rows
++                        .get(2)
++                        .is_some_and(|s| s.spans.len() == 1 && s.spans[0].tone == Tone::Text)
++                {
++                    CYAN
++                } else {
++                    PINK
++                };
++                for dx in -8i32..=8 {
++                    for dy in -8i32..=8 {
++                        let d = dx * dx + dy * dy;
++                        if (25..=56).contains(&d) {
++                            let x = (m as i32 + 10 + dx) as u32;
++                            let yy = y + ((look.row / 2) as i32 + dy) as u32;
++                            rect(x, yy, x + 1, yy + 1, if dx < 0 && dy < 0 { LINE } else { colour });
++                        }
++                    }
++                }
++            }
++            Band::Plain if shader && n == 2 => {
++                if let Some(v) = labels.first().filter(|s| !s.is_empty()) {
++                    items[1].text = v;
++                    items[1].bounds[0] = px(m + 90);
++                    items[1].align = Right;
++                    items[1].colour = WHITE;
++                }
++            }
++            Band::Meter { parts, .. } if shader => {
++                let length = parts.first().map_or(0, |p| u32::from(p.0) * (r - m) / 65535);
++                for x in 0..r - m {
++                    let t = x as f32 / length.max(1) as f32;
++                    let col = if x >= length {
++                        LINE
++                    } else if t < 0.5 {
++                        blend(CYAN, [117, 86, 255], t * 2.0)
++                    } else {
++                        blend([117, 86, 255], PINK, t * 2.0 - 1.0)
++                    };
++                    let inset = match x.min(r - m - x - 1) {
++                        0 => 3,
++                        1 => 1,
++                        _ => 0,
++                    };
++                    rect(m + x, y + 2 + inset, m + x + 1, b + 3 - inset, col);
++                }
++            }
++            Band::Plain if compact && n == 2 && row.spans[0].text == "Компиляция шейдеров" =>
++            {
++                rect(m + 2, y + 9, m + 9, y + 16, [255, 173, 54]);
++                items[0].bounds[0] = px(m + 18);
++                items[1].colour = [255, 181, 70];
++            }
++            _ => {}
++        }
++        y = b;
++    }
++    runs.extend(extra);
++}
+diff --git a/crates/larp-gpu/src/overlay/perf.rs b/crates/larp-gpu/src/overlay/perf.rs
+--- a/crates/larp-gpu/src/overlay/perf.rs
++++ b/crates/larp-gpu/src/overlay/perf.rs
+@@ -789,33 +789,45 @@ mod sampler {
+             let longest = self.times.iter().copied().fold(0.0f32, f32::max);
+             let mut head = Vec::new();
+             if n > 0 {
+-                let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
+-                let mut after = rate.chars().count() as u16 * 2 + 1;
+-                head.push(span(0, rate, Tone::Heading));
+-                if let Some(shown) = shown {
+-                    let shown = format!("({shown:.0})");
+-                    let width = shown.chars().count() as u16;
+-                    head.push(span(after, shown, Tone::Rgb(super::super::ok_rgb())));
++                let real = n as f32 * 1000.0 / sum;
++                let primary = format!("{:.0}", shown.unwrap_or(f64::from(real)));
++                let mut after = primary.chars().count() as u16 * 2 + 1;
++                head.push(span(0, primary, Tone::Heading));
++                if shown.is_some() {
++                    let secondary = format!("({real:.0})");
++                    let width = secondary.chars().count() as u16;
++                    head.push(span(after, secondary, Tone::Rgb(super::super::ok_rgb())));
+                     after += width + 1;
+                 }
+-                head.push(span(after, "fps", Tone::Dim));
++                head.push(span(after, "FPS", Tone::Dim));
+                 head.push(right(format!("{:.1} ms", sum / n as f32), Tone::Value));
+             } else {
+                 head.push(span(0, "-", Tone::Dim));
+-                head.push(span(3, "fps", Tone::Dim));
++                head.push(span(3, "FPS", Tone::Dim));
+             }
+             let mut rows = vec![Row { band: Band::Head, spans: head }];
+-            if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
+-                rows.push(line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));
+-            }
+             if Size::of(self.toggles) == Size::Simple {
+-                if let Some([one, _, _]) = super::frame_lows(self.minute.iter().copied()) {
+-                    rows.push(line("1% low", rate_and_time(one), Tone::Value));
+-                } else {
+-                    rows.push(line("1% low", "-", Tone::Dim));
+-                }
++                rows.insert(0, Row {
++                    band: Band::Title,
++                    spans: vec![span(0, "ULTRA LAUNCHER", Tone::Heading), right("1.5.0", Tone::Dim)],
++                });
++                let low = super::frame_lows(self.minute.iter().copied())
++                    .filter(|t| t[0] > 0.0)
++                    .map_or_else(|| "—".to_owned(), |t| format!("{:.0} FPS", 1000.0 / t[0]));
++                let ceiling = longest.max(1000.0 / 30.0);
++                let samples = self.times.iter()
++                    .map(|&ms| ((ms / ceiling * 255.0) as u8, Tone::Value)).collect();
++                rows.push(Row { band: Band::Bars(samples), spans: vec![right(low, Tone::Heading)] });
++                let busy = f32::from_bits(BUSY.load(Ordering::Relaxed));
++                let cpu = super::cpu_percent().map(|(_, pc, _)| pc);
++                let vram = crate::host::host().and_then(|h| h.video_memory_groups()).map(|g| [g[0][0], g[0][1]]);
++                let [_, _, _, waiting] = crate::pipeline::host_counts();
++                rows.extend(compact_metrics(busy, cpu, vram, waiting));
+                 return Panel { columns: COLUMNS, rows };
+             }
++            if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
++                rows.push(line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));
++            }
+             // The frames' times, a bar each, the top of the graph the
+             // longest (at least 33.3 ms, a frame at 30 fps); one more than
+             // half again as long as the median is a hitch.
+@@ -900,6 +912,43 @@ mod sampler {
+         }
+     }
+ 
++    fn compact_metrics(busy: f32, cpu: Option<f32>, vram: Option<[u64; 2]>, waiting: u64) -> Vec<Row> {
++        let load = |value: f32| -> String {
++            if value.is_finite() { format!("{value:.0}%") } else { "-".into() }
++        };
++        let memory = match vram {
++            Some([budget, used]) if budget > 0 => format!("{:.1}/{:.1}", gb(used), gb(budget)),
++            _ => "-".into(),
++        };
++        let centers = [5u16, 15, 25];
++        let centered = |column: u16, text: String, tone| {
++            let at = column.saturating_sub((text.chars().count() as u16 + 1) / 2);
++            span(at, text, tone)
++        };
++        let mut rows = vec![
++            Row {
++                band: Band::Tiles { labels: true },
++                spans: centers.into_iter().zip(["GPU", "CPU", "VRAM ГБ"])
++                    .map(|(at, label)| centered(at, label.into(), Tone::Dim)).collect(),
++            },
++            Row {
++                band: Band::Tiles { labels: false },
++                spans: centers.into_iter().zip([load(busy), load(cpu.unwrap_or(f32::NAN)), memory])
++                    .map(|(at, value)| {
++                        let tone = if value == "-" { Tone::Dim } else { Tone::Heading };
++                        // Exceptionally large DXGI budgets still fit a tile.
++                        let value = if value.chars().count() > 9 { "99+ ГБ".into() } else { value };
++                        centered(at, value, tone)
++                    }).collect(),
++            },
++        ];
++        if waiting > 0 {
++            let count = if waiting > 999_999 { "999k+".into() } else { waiting.to_string() };
++            rows.push(line("Компиляция шейдеров", count, Tone::Fixed));
++        }
++        rows
++    }
++
+     /// Formats 1–3 compact Reflex 2 Frame Warp rows guaranteed to fit in [`COLUMNS`] (30).
+     /// A blocked or failed warp says why; only a mouse being learned says calibrating.
+     fn framewarp_rows(fw: crate::framewarp::OverlayStats) -> Vec<(&'static str, String, Tone)> {
+@@ -966,7 +1015,7 @@ mod sampler {
+             s.minute.extend([5.0; 120]);
+             s.times.extend([5.0; GRAPH]);
+             let panel = s.panel();
+-            let head = &panel.rows[0].spans;
++            let head = &panel.rows.iter().find(|row| row.band == Band::Head).expect("FPS headline after branding").spans;
+             assert_eq!(head[0].text, "160");
+             assert_eq!(head.last().unwrap().text, "6.2 ms");
+ 
+@@ -974,7 +1023,7 @@ mod sampler {
+             s.minute = VecDeque::from([20.0, 30.0]);
+             s.times.clone_from(&s.minute);
+             let panel = s.panel();
+-            assert_eq!(panel.rows[0].spans[0].text, "40");
++            assert_eq!(panel.rows.iter().find(|row| row.band == Band::Head).unwrap().spans[0].text, "40");
+         }
+ 
+         #[test]
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -2302,40 +2302,44 @@ fn progress() {
+ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>) -> crate::overlay::Panel {
+     use crate::overlay::{Band, Panel, Row, Span, Tone};
+     const COLUMNS: u16 = 40;
+-    let count = format!("{made} / {of}");
+-    let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
+-    let mut panel = Panel {
+-        columns: COLUMNS,
+-        rows: vec![
+-            Row {
+-                band: Band::Plain,
+-                spans: vec![
+-                    Span { column: 0, text: "Compiling pipelines".into(), tone: Tone::Text },
+-                    Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
+-                ],
+-            },
+-            Row {
+-                band: Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 4 },
+-                spans: Vec::new(),
+-            },
+-        ],
+-    };
++    let label = |column, text: String, tone| Span { column, text, tone };
++    let row = |band, spans| Row { band, spans };
++    let mut heading = vec![label(0, "ULTRA  /  ШЕЙДЕРЫ".into(), Tone::Heading)];
++    if of > 0 {
++        let percent = u128::from(made.min(of)) * 100 / u128::from(of);
++        heading.push(label(36, format!("{percent:>3}%"), Tone::Value));
++    }
++    let mut rows = vec![
++        row(Band::Title, heading),
++        row(Band::Plain, vec![label(0, "Подготовка шейдеров".into(), Tone::Text)]),
++    ];
++    if of > 0 {
++        let made = made.min(of);
++        let count = if of < 10_000_000_000_000 { format!("{made} / {of}") }
++            else { format!("{:.5e} / {:.5e}", made as f64, of as f64) };
++        let filled = (u128::from(made) * u128::from(u16::MAX) / u128::from(of)) as u16;
++        rows.push(row(Band::Plain, vec![label(0, "Готово".into(), Tone::Text), label(COLUMNS.saturating_sub(count.len() as u16), count, Tone::Value)]));
++        rows.push(row(Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 8 }, vec![]));
++    }
+     if let Some(Pressure { resource, slots }) = pressure {
+-        let resource = match resource {
+-            super::MemoryLimit::Commit => "Windows commit",
+-            super::MemoryLimit::Ram => "available RAM",
+-        };
+-        let workers = if slots == 1 { "worker" } else { "workers" };
+-        panel.rows.push(Row {
+-            band: Band::Plain,
+-            spans: vec![Span {
+-                column: 0,
+-                text: format!("Low {resource} - up to {slots} {workers}"),
+-                tone: Tone::Value,
+-            }],
+-        });
++        let resource = match resource { super::MemoryLimit::Commit => "виртуальной памяти", super::MemoryLimit::Ram => "ОЗУ" };
++        rows.push(row(Band::Plain, vec![label(0, format!("Мало {resource}. Потоков: {slots}"), Tone::Later)]));
+     }
+-    panel
++    Panel { columns: COLUMNS, rows }
++}
++
++#[cfg(test)]
++#[test]
++fn ultra_design_shader_progress_handles_zero_overflow_and_memory_warning() {
++    use crate::overlay::{Band,Tone};
++    let empty = progress_panel(4,0,None);
++    assert!(matches!(empty.rows[0].band,Band::Title) && empty.rows[0].spans[0].text.contains("ULTRA"));
++    assert!(empty.rows.iter().all(|r| !matches!(r.band, Band::Meter {..})));
++    let partial = progress_panel(13,52,Some(Pressure {resource:super::MemoryLimit::Ram,slots:1}));
++    assert_eq!(partial.rows[0].spans[1].text.trim(),"25%");
++    assert!(partial.rows.iter().any(|r| r.spans.iter().any(|s| s.tone==Tone::Later && s.text.contains("ОЗУ"))));
++    let max=progress_panel(u64::MAX,u64::MAX-1,None);
++    assert_eq!(max.rows[0].spans[1].text.trim(),"100%");
+ }
+ 
+ /// Title pipelines created (with shaders): graphics and mesh, compute.
+@@ -4340,20 +4344,21 @@ mod tests {
+         let p = Arc::new(Pending::new(Vec::new(), None));
+         assert_eq!(queue.push(&p, QUEUED), Some(true));
+         for (commit, phys, message) in [
+-            (1917, 6527, "Low Windows commit - up to 2 workers"),
+-            (6527, 1917, "Low available RAM - up to 2 workers"),
+-            (6527, 900, "Low available RAM - up to 1 worker"),
+-            (6527, 2500, "Low available RAM - up to 2 workers"),
++            (1917, 6527, "Мало виртуальной памяти. Потоков: 2"),
++            (6527, 1917, "Мало ОЗУ. Потоков: 2"),
++            (6527, 900, "Мало ОЗУ. Потоков: 1"),
++            (6527, 2500, "Мало ОЗУ. Потоков: 2"),
+         ] {
+             assert!(queue.pause_for_memory(2, || Some((commit << 20, phys << 20))));
+             let panel = progress_panel(17, 42, queue.pressure(8));
+-            assert_eq!(panel.rows[2].spans[0].text, message);
+-            assert!(message.len() <= usize::from(panel.columns));
++            let warning = panel.rows.iter().flat_map(|r| &r.spans).find(|s| s.tone == crate::overlay::Tone::Later).expect("memory-pressure warning");
++            assert_eq!(warning.text, message);
++            assert!(message.chars().count() <= usize::from(panel.columns));
+             assert_eq!(queue.pressure(1), None);
+         }
+         assert_eq!(queue.pressure(2), None);
+         assert!(!queue.pause_for_memory(2, || Some((3 * GIB, 3 * GIB))));
+-        assert_eq!(progress_panel(17, 42, queue.pressure(8)).rows.len(), 2);
++        assert!(!progress_panel(17, 42, queue.pressure(8)).rows.iter().flat_map(|r| &r.spans).any(|s| s.tone == crate::overlay::Tone::Later));
+         assert!(queue.pause_for_memory(2, || Some((GIB, GIB))));
+         assert!(queue.pop(0).is_some());
+         assert_eq!(queue.pressure(8), None);
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -16232,7 +16232,7 @@ impl Meter {
+             self.caption = Some(buffer);
+         }
+         let Some(caption) = &self.caption else { return };
+-        let text = format!(" | larp {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
++        let text = format!(" | Ultra Launcher GTX 10 | {fps:.0} FPS | {ms:.1} ms | {draws:.0} draws/frame");
+         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
+         text.push(0);
+         // Setting the text waits for the window's thread (a title thread,
+diff --git a/crates/larp-hle/src/settings.rs b/crates/larp-hle/src/settings.rs
+--- a/crates/larp-hle/src/settings.rs
++++ b/crates/larp-hle/src/settings.rs
+@@ -24,6 +24,7 @@
+ 
+ mod file;
+ mod menu;
++mod ultra_ru;
+ 
+ use std::path::{Path, PathBuf};
+ use std::sync::Mutex;
+diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
+--- a/crates/larp-hle/src/settings/menu.rs
++++ b/crates/larp-hle/src/settings/menu.rs
+@@ -716,11 +716,20 @@ fn change(s: &mut State, o: usize, to: Pick) {
+     );
+ }
+ 
++fn show_ru(mut panel: Panel) {
++    for row in &mut panel.rows {
++        for span in &mut row.spans {
++            span.text = super::ultra_ru::translate(&span.text);
++        }
++    }
++    overlay::show(panel);
++}
++
+ fn wrap(text: &str, width: usize) -> Vec<String> {
+     let mut lines = vec![String::new()];
+-    for word in text.split_whitespace() {
++    for word in super::ultra_ru::translate(text).split_whitespace() {
+         let line = lines.last_mut().expect("one line at least");
+-        if !line.is_empty() && line.len() + 1 + word.len() > width {
++        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+             lines.push(word.to_owned());
+         } else {
+             if !line.is_empty() {
+@@ -752,21 +761,18 @@ fn when_text(when: When) -> (&'static str, Tone) {
+     }
+ }
+ 
+-fn title_bar(page: usize) -> Row {
+-    let mut title = vec![span(1, "Settings", Tone::Heading)];
+-    let mut column = 42;
+-    for (i, name) in ["Picture", "Untested", "Controls"].iter().enumerate() {
+-        let tone = if i == page { Tone::Value } else { Tone::Dim };
+-        let text = if i == page {
+-            format!("[{name}]")
+-        } else {
+-            format!(" {name} ")
+-        };
+-        let width = text.len() as u16 + 1;
+-        title.push(span(column, text, tone));
+-        column += width;
+-    }
+-    row(Band::Title, title)
++fn title_bar(rows: &mut Vec<Row>, page: usize) {
++    rows.push(row(Band::Title, vec![
++        span(1, "ULTRA", Tone::Value),
++        span(8, "Настройки", Tone::Heading),
++        span(COLUMNS - 5, "F10", Tone::Dim),
++    ]));
++    let tabs = ["Графика", "Эксперимент", "Управление"].iter().enumerate().map(|(i, name)| {
++        let width = COLUMNS / PAGE_COUNT as u16;
++        let column = i as u16 * width + (width - name.chars().count() as u16) / 2;
++        span(column, *name, if i == page { Tone::Value } else { Tone::Dim })
++    }).collect();
++    rows.push(row(Band::Tabs { active: page }, tabs));
+ }
+ 
+ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'static str) {
+@@ -854,7 +860,7 @@ fn show_controls(s: &State) {
+     let at = s.menu.cursor[CONTROLS_PAGE].min(list.len().saturating_sub(1));
+     let top = s.menu.top[CONTROLS_PAGE];
+     let mut rows = Vec::new();
+-    rows.push(title_bar(CONTROLS_PAGE));
++    title_bar(&mut rows, CONTROLS_PAGE);
+     rows.push(row(
+         Band::Plain,
+         vec![
+@@ -943,7 +949,7 @@ fn show_controls(s: &State) {
+         "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide"
+     };
+     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+-    overlay::show(Panel { columns: COLUMNS, rows });
++    show_ru(Panel { columns: COLUMNS, rows });
+ }
+ 
+ /// The panel for the menu as it stands, shown from the next present.
+@@ -958,7 +964,7 @@ fn show(s: &mut State) {
+     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
+     let top = s.menu.top[page];
+     let mut rows = Vec::new();
+-    rows.push(title_bar(page));
++    title_bar(&mut rows, page);
+     let about_page = match PAGES[page] {
+         Page::Picture => "Read in the title's code.",
+         Page::Untested => "Read by the title; their effect on this host is not known.",
+@@ -1079,7 +1085,7 @@ fn show(s: &mut State) {
+         "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
+     };
+     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+-    overlay::show(Panel {
++    show_ru(Panel {
+         columns: COLUMNS,
+         rows,
+     });
+@@ -1563,3 +1569,16 @@ mod tests {
+         }
+     }
+ }
++
++#[cfg(test)]
++#[test]
++fn ultra_design_menu_uses_pascal_tabs_without_adding_options() {
++    let names=["Графика","Эксперимент","Управление"];
++    assert_eq!(names.len(),PAGE_COUNT);
++    for page in 0..PAGE_COUNT {
++        let mut rows=vec![]; title_bar(&mut rows,page);
++        assert!(rows[0].spans.iter().any(|s| s.text=="ULTRA"));
++        assert_eq!(rows[1].band,Band::Tabs {active:page});
++        assert_eq!(rows[1].spans[page].text,names[page]);
++    }
++}
+diff --git a/crates/larp-hle/src/settings/ultra_ru.rs b/crates/larp-hle/src/settings/ultra_ru.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/larp-hle/src/settings/ultra_ru.rs
+@@ -0,0 +1,192 @@
++// Only changes display text; unknown description strings are preserved verbatim.
++pub(super) fn translate(s: &str)->String {
++    match s {
++        "Read in the title's code." => "Настройки изображения.",
++        "Read by the title; their effect on this host is not known." => "Экспериментальные настройки: результат может отличаться.",
++        "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide" => "↑↓ выбор   ←→ страница   Enter изменить   Esc закрыть   F10 скрыть",
++        "Left/Right choose   A/Enter set   B/Esc cancel" => "←→ выбор   Enter применить   Esc отменить",
++        "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide" => "↑↓ выбор   ←→ вкладка   Enter изменить   Esc закрыть   F10 скрыть",
++        "Live Mouse & Keyboard (set in-game Controls preset to Classic)." => "Мышь и клавиатура. Для мыши выберите в игре Classic.",
++        "Press key or Mouse1-5   Esc cancel   Delete clear" => "Клавиша или Mouse1–5   Esc отменить   Delete очистить",
++        "Left/Right adjust   Down reset   A/Enter save   B/Esc cancel" => "←→ изменить   ↓ сбросить   Enter сохранить   Esc отменить",
++        "Resolution" => "Разрешение",
++        "Window mode" => "Режим окна",
++        "HDR peak brightness" => "Пиковая яркость HDR",
++        "HDR black level" => "Уровень чёрного HDR",
++        "HDR brightness" => "Яркость HDR",
++        "HDR HUD brightness" => "Яркость интерфейса в HDR",
++        "Frame-rate cap" => "Предел частоты кадров",
++        "Upscaler" => "Апскейлер",
++        "Upscaler mode" => "Режим масштабирования",
++        "Upscaler sharpening" => "Резкость масштабирования",
++        "DLSS sharpener" => "Фильтр резкости DLSS",
++        "Ray Reconstruction" => "Реконструкция лучей",
++        "Neural Rendering resolution" => "Разрешение нейросети",
++        "Frame generation" => "Генерация кадров",
++        "Frame generator" => "Генератор кадров",
++        "Frame Warp reach" => "Угол поворота Frame Warp",
++        "Texture detail" => "Детализация текстур",
++        "Depth of field" => "Глубина резкости",
++        "First-person view" => "Вид от первого лица",
++        "First-person FOV" => "Угол обзора от первого лица",
++        "Vignette" => "Виньетка",
++        "Aim and speed vignette" => "Виньетка в движении и прицеле",
++        "Dark screen edges" => "Тёмные края экрана",
++        "Heat haze" => "Марево",
++        "Draw distance scale" => "Дальность прорисовки",
++        "Crowd density" => "Плотность пешеходов",
++        "Traffic density" => "Плотность транспорта",
++        "Temporal anti-aliasing" => "Временное сглаживание",
++        "Motion blur" => "Размытие в движении",
++        "Motion blur limit" => "Предел размытия в движении",
++        "Motion blur scale" => "Масштаб размытия в движении",
++        "Gamma" => "Гамма",
++        "Sync interval" => "Интервал синхронизации",
++        "Performance overlay size" => "Масштаб панели",
++        "Perf Alerts" => "Предупреждения о нагрузке",
++        "Left stick sensitivity" => "Чувствительность левого стика",
++        "Left stick curve" => "Кривая левого стика",
++        "Right stick sensitivity" => "Чувствительность правого стика",
++        "Aim precision" => "Помощь при прицеливании",
++        "Right stick curve" => "Кривая правого стика",
++        "Map / View" => "Карта / вид",
++        "D-Pad Down" => "Вниз",
++        "D-Pad Left" => "Влево / меню транспорта",
++        "Horn" => "Сигнал",
++        "Aircraft Pitch Forward" => "Нос вниз",
++        "Aircraft Pitch Back" => "Нос вверх",
++        "Quick Throw / Detonate" => "Бросок / подрыв",
++        "Strafe / Steer Left" => "Влево / руль влево",
++        "Strafe / Steer Right" => "Вправо / руль вправо",
++        "Shoot / Right Trigger" => "Стрельба (RT)",
++        "Aim / Left Trigger" => "Прицел (LT)",
++        "D-Pad Right / Interact" => "Вправо / действие",
++        "Vehicle Drive-By Aim" => "Прицел из машины",
++        "Settings" => "Настройки",
++        "now" => "сразу",
++        "now, resets" => "сразу, сброс",
++        "next start" => "при запуске",
++        "environment" => "задано извне",
++        "on" => "вкл.",
++        "off" => "выкл.",
++        "windowed" => "в окне",
++        "borderless" => "без рамки",
++        "native" => "исходное",
++        "default" => "по умолчанию",
++        "balanced" => "баланс",
++        "performance" => "скорость",
++        "quality" => "качество",
++        "ultra quality" => "макс. качество",
++        "ultra performance" => "макс. скорость",
++        "auto" => "авто",
++        "boost" => "ускорение",
++        "full" => "полное",
++        "low" => "низкое",
++        "medium" => "среднее",
++        "high" => "высокое",
++        "ultra" => "ультра",
++        "always" => "всегда",
++        "linear" => "линейная",
++        "quadratic" => "квадратичная",
++        "game" => "игра",
++        "launcher" => "лаунчер",
++        "Aim sensitivity" => "Чувствительность прицела",
++        "Mouse stick sensitivity" => "Мышь как стик",
++        "Invert Y" => "Инверсия по Y",
++        "Sprint mode" => "Режим бега",
++        "Keyboard driving" => "Вождение с клавиатуры",
++        "Vehicle auto-center" => "Возврат камеры",
++        "Native PC actions" => "Команды ПК",
++        "Wheel weapon switch" => "Смена оружия колёсиком",
++        "Automatic controller layout" => "Автораскладка геймпада",
++        "Button prompts" => "Подсказки кнопок",
++        "Reset Mouse & Keyboard" => "Сброс мыши и клавиатуры",
++        "listening" => "ожидание",
++        "press Enter" => "нажмите Enter",
++        "rebind" => "назначить",
++        "Desired frame rate" => "Целевая частота кадров",
++        "Sun shadow quality" => "Качество теней от солнца",
++        "Global illumination quality" => "Качество глобального освещения",
++        "Graphics quality preset" => "Профиль качества графики",
++        "Lighting quality" => "Качество освещения",
++        "Local shadow quality" => "Качество локальных теней",
++        "Mirror quality" => "Качество зеркал",
++        "Particle quality" => "Качество частиц",
++        "Reflection quality" => "Качество отражений",
++        "Subsurface scattering" => "Подповерхностное рассеивание",
++        "Tessellation" => "Тесселяция",
++        "Texture quality" => "Качество текстур",
++        "Volumetrics quality" => "Качество объёмных эффектов",
++        "Water quality" => "Качество воды",
++        "Asynchronous compute" => "Асинхронные вычисления",
++        "Light through thin surfaces" => "Свет сквозь тонкие поверхности",
++        "Ray-tracing structure quality" => "Качество структур трассировки лучей",
++        "Damage models" => "Модели повреждений",
++        "Decal quality" => "Качество декалей",
++        "Decoration texture shift" => "Смещение текстур декора",
++        "Deep surface quality" => "Качество глубоких поверхностей",
++        "Sun screen-space shadows" => "Экранные тени от солнца",
++        "Fur display quality" => "Качество отображения меха",
++        "Grass detail distance" => "Дальность детализации травы",
++        "Hair memory budget" => "Память для волос",
++        "Hair simulation quality" => "Качество симуляции волос",
++        "Object detail distance" => "Дальность детализации объектов",
++        "Texture distance, all" => "Дальность текстур, все",
++        "Texture distance, buildings" => "Дальность текстур, здания",
++        "Texture distance, objects" => "Дальность текстур, объекты",
++        "Texture distance, HD models" => "Дальность текстур, HD-модели",
++        "Texture distance, lone HD" => "Дальность текстур, отдельные HD-модели",
++        "Texture distance, distant" => "Дальность текстур, дальний план",
++        "Texture distance, far 1" => "Дальность текстур, дальняя зона 1",
++        "Texture distance, far 2" => "Дальность текстур, дальняя зона 2",
++        "Texture distance, far 3" => "Дальность текстур, дальняя зона 3",
++        "Texture distance, far 4" => "Дальность текстур, дальняя зона 4",
++        "Small object cull size" => "Порог отсечения мелких объектов",
++        "Texture upgrades a frame" => "Улучшений текстур за кадр",
++        "Texture streaming quality" => "Качество потоковой загрузки текстур",
++        "Lens flare resolution shift" => "Смещение разрешения бликов объектива",
++        "People texture limit" => "Лимит текстур персонажей",
++        "People props texture limit" => "Лимит текстур аксессуаров персонажей",
++        "Parallax occlusion quality" => "Качество параллакс-окклюзии",
++        "Ray-traced sun shadows" => "Тени от солнца с трассировкой лучей",
++        "Ray-traced local shadows" => "Локальные тени с трассировкой лучей",
++        "Ray-traced distant lights" => "Дальние источники света с трассировкой лучей",
++        "Ray-traced moving shadows" => "Динамические тени с трассировкой лучей",
++        "See-through shadow quality" => "Качество полупрозрачных теней",
++        "Tinted see-through shadows" => "Цветные полупрозрачные тени",
++        "Grass shadows" => "Тени от травы",
++        "Long shadows" => "Длинные тени",
++        "Particle shadows" => "Тени от частиц",
++        "Soft shadows" => "Мягкие тени",
++        "Screen-space samples" => "Число выборок в экранном пространстве",
++        "Transfer queues" => "Очереди передачи данных",
++        "Tree quality" => "Качество деревьев",
++        "Tree tessellation" => "Тесселяция деревьев",
++        "Imposter quality" => "Качество спрайтов дальних объектов",
++        "Vehicle detail bias" => "Смещение уровня детализации транспорта",
++        "Vehicle texture limit" => "Лимит текстур транспорта",
++        "High-detail vehicles" => "Транспорт с высокой детализацией",
++        "Volumetric lighting quality" => "Качество объёмного освещения",
++        "Volumetric full resolution" => "Объёмные эффекты в полном разрешении",
++        "Water lighting quality" => "Качество освещения воды",
++        "Water reflection width" => "Ширина отражений на воде",
++        "Water reflection height" => "Высота отражений на воде",
++        "Water screen-space reflection" => "Экранные отражения на воде",
++        "Water simulation quality" => "Качество симуляции воды",
++        "Water wave simulation" => "Симуляция волн",
++        "Water tessellation" => "Тесселяция воды",
++        "Weapon texture limit" => "Лимит текстур оружия",
++        "Height-map shadow quality" => "Качество теней по карте высот",
++        "Map multisampling" => "Мультисэмплинг карты",
++        "Variable-rate shading" => "Шейдинг с переменной частотой",
++        "Time-of-day quality" => "Качество эффектов времени суток",
++        "Texture level bias" => "Смещение уровня текстур",
++        "borderless fullscreen" => "на весь экран без рамки",
++        "dlss" => "DLSS",
++        "rcas" => "RCAS",
++        "fsr" => "FSR",
++        "xess" => "XeSS",
++        "cas" => "CAS",
++        other => other,
++    }.to_owned()
++}
