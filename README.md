@@ -15,7 +15,7 @@ Ultra Launcher is a Windows game launcher with two cores. The project prioritize
 | Standard mode | **Ultra Core** is the default core at `UltraCore/UltraCore.exe`. |
 | Test on a GeForce GTX 10 card | **Ultra Core GTX (Experimental)** is at `GTX10/Core/UltraCoreGTX.exe`. Enable it in the launcher after the compatibility check. |
 
-See [Releases](../../releases) for available downloads. You need a compatible game installation. Game files and user data are separate from the launcher.
+See the [1.5.0 Beta release](https://github.com/starikprime/Ultra-Launcher/releases/tag/v1.5.0-beta) for available downloads. You need a compatible game installation. Game files and user data are separate from the launcher.
 
 ## Before you start
 
