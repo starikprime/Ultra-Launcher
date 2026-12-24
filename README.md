@@ -1,66 +1,65 @@
-![Баннер Ultra Launcher](./Ultra-Launcher-GitHub.png)
+![Ultra Launcher banner](./Ultra-Launcher-GitHub.png)
 
 # Ultra Launcher 1.5.0 Beta
 
-**Windows x64 · Бета-тестирование · Упор на слабые ПК**
+**Windows x64 · Beta testing · Built with low-end PCs in mind**
 
-Ultra Launcher — игровой лаунчер с двумя ядрами. Приоритет проекта — стабильное время кадра и доступные настройки для ПК с ограниченной производительностью. Весь выпуск находится в бета-тестировании: возможны вылеты, графические артефакты и несовместимость с отдельными конфигурациями. Прирост FPS и поддержка конкретного ПК зависят от оборудования, драйвера и настроек.
+Ultra Launcher is a Windows game launcher with two cores. The project prioritizes consistent frame times and practical graphics settings for low-end PCs. The entire release is in beta. Crashes, visual artifacts, and hardware incompatibilities are possible. Performance depends on your hardware, drivers, and settings.
 
-## Выберите сборку
+## Choose a package
 
-| Что нужно | Что выбрать |
+| Use case | File or mode |
 | --- | --- |
-| Установка через мастер | `UltraLauncher-1.5.0-Private-Full-Setup-x64.exe` |
-| Запуск из отдельной папки | `UltraLauncher-1.5.0-Private-Full-RTX-GTX10.zip`. После распаковки откройте `Ultra Launcher.exe`. |
-| Обычный режим | **Ultra Core** — основное ядро, `UltraCore/UltraCore.exe`. Используется по умолчанию. |
-| Проверка на GeForce GTX 10 | **Ultra Core GTX · Экспериментально** — `GTX10/Core/UltraCoreGTX.exe`. Включается в лаунчере после проверки совместимости. |
+| Install with a setup wizard | `UltraLauncher-1.5.0-Private-Full-Setup-x64.exe` |
+| Run from a standalone folder | Extract the complete `UltraLauncher-1.5.0-Private-Full-RTX-GTX10.zip`, then open `Ultra Launcher.exe`. |
+| Standard mode | **Ultra Core** is the default core at `UltraCore/UltraCore.exe`. |
+| Test on a GeForce GTX 10 card | **Ultra Core GTX (Experimental)** is at `GTX10/Core/UltraCoreGTX.exe`. Enable it in the launcher after the compatibility check. |
 
-Наличие загрузок проверяйте в разделе **Releases**. Для запуска нужна существующая папка совместимой игры. Игра и пользовательские данные в комплект не входят.
+See [Releases](../../releases) for available downloads. You need a compatible game installation. Game files and user data are separate from the launcher.
 
-## Перед первым запуском
+## Before you start
 
-- Нужны Windows x64, Microsoft Edge WebView2 Runtime и актуальный для вашей видеокарты драйвер.
-- Для основного ядра требуется процессор с поддержкой x86-64-v3. На RTX оставьте экспериментальный режим выключенным.
-- Перед обновлением сделайте копию сохранений. Для сравнения версий удобнее установить новую сборку в отдельную папку.
+- Use 64-bit Windows with Microsoft Edge WebView2 Runtime and an up-to-date driver for your GPU.
+- The main core requires an x86-64-v3 CPU. On RTX hardware, leave GTX 10 mode disabled.
+- Back up your saves before upgrading. Use a separate folder if you want to compare two versions.
 
-## Установка и запуск
+## Install and launch
 
-1. **Через Setup.** Запустите установщик, выберите папку вне каталога игры и завершите установку. Откройте Ultra Launcher из установленной папки.
-2. **Портативная версия.** Распакуйте ZIP полностью в отдельную папку вне каталога игры. Оставьте рядом с `Ultra Launcher.exe` папки `UltraCore`, `GTX10` и маркер `ultra-portable.txt`. Запустите `Ultra Launcher.exe`.
-3. При первом запуске откройте **Параметры → Папки** и укажите папку игры. Основное ядро определяется автоматически. Если лаунчер запрашивает путь вручную, выберите `UltraCore/UltraCore.exe`.
-4. Вернитесь на главную и нажмите **Играть**. Первый запуск может занять больше времени из-за подготовки шейдеров.
+1. **Setup:** Run the installer and choose a destination outside the game folder. Open Ultra Launcher from the installation folder when setup completes.
+2. **Portable:** Extract the entire ZIP into a separate folder outside the game folder. Keep `UltraCore`, `GTX10`, and `ultra-portable.txt` alongside `Ultra Launcher.exe`. Open the launcher.
+3. Go to **Settings → Folders** and select the existing game folder. The launcher detects the standard core automatically. If it asks for the core path, select `UltraCore/UltraCore.exe`.
+4. Return to the home screen and select **Play**. The first launch may take longer while shaders are prepared.
 
-## GeForce GTX 10 · экспериментальный режим
+## GeForce GTX 10 (Experimental)
 
-Режим предназначен для тестов на настольных GeForce GTX 1050, 1050 Ti, 1060, 1070, 1070 Ti, 1080 и 1080 Ti. Совместимость этой сборки на физических GTX 10 пока не подтверждена.
+This mode targets desktop GTX 1050, 1050 Ti, 1060, 1070, 1070 Ti, 1080, and 1080 Ti cards. Compatibility with physical GTX 10 hardware has yet to be verified for this package.
 
-1. Откройте **Параметры → Графика → GeForce GTX 10 · Экспериментально**.
-2. Дождитесь проверки файлов, CPU, GPU и Direct3D 12. Для этого режима нужны AVX2 и x86-64-v3, D3D12 с Shader Model 6.6 и Enhanced Barriers, а также от 12 ГиБ свободного места для проверки. Рекомендуется от 6 ГиБ видеопамяти.
-3. Если проверка прошла, выберите качество FSR. Вернитесь на главную и нажмите **Играть**. Лаунчер сам выберет ядро GTX.
-4. Чтобы вернуться на основное ядро, закройте игру, выключите экспериментальный режим и снова нажмите **Играть**.
+1. Open **Settings → Graphics** and enable **GeForce GTX 10 (Experimental)**.
+2. Wait while the launcher checks the files, CPU, GPU, and Direct3D 12 support. This mode requires an x86-64-v3 CPU with AVX2, D3D12 with Shader Model 6.6 and Enhanced Barriers, and at least 12 GiB of free space for the check. At least 6 GiB of VRAM is recommended.
+3. If the check passes, choose an FSR quality mode, return to the home screen, and select **Play**. The launcher selects the GTX core automatically.
+4. To return to Ultra Core, close the game, disable GTX 10 mode, and select **Play** again.
 
-Профиль GTX 10 использует настройки Series S, выходное разрешение 1920 × 1080, FSR и лимит 30 FPS с отключённой генерацией кадров. Сохранения и кэш раздельные: `GTX10/Pascal-Data` и `GTX10/Pascal-Cache`. Автоматического переноса прогресса между ядрами нет.
+The GTX 10 profile uses Series S settings, 1920 × 1080 output, FSR, and a 30 FPS cap with frame generation disabled. It keeps saves and cache in `GTX10/Pascal-Data` and `GTX10/Pascal-Cache`. Progress does not transfer automatically between cores.
 
-## Настройка для слабого ПК
+## Tune for a low-end PC
 
-1. Начните со стабильного лимита 30 FPS. В основном режиме при необходимости снизьте разрешение или выберите поддерживаемый вашим ядром режим масштабирования.
-2. Меняйте по одному параметру и сравнивайте одну и ту же сцену после прогрева кэша. Смотрите на рывки и время кадра вместе со средним FPS.
-3. При вылетах верните последнюю рабочую настройку и проверьте запуск без генерации кадров. Для основного ядра статистика доступна по **F9**.
+1. Start with a 30 FPS cap. If performance is uneven in standard mode, reduce the resolution or select an upscaling mode supported by your core and hardware.
+2. Change one setting at a time and compare the same scene after shader warm-up. Check frame times and stutter alongside average FPS. In standard mode, **F9** opens the performance overlay.
+3. If crashes start after a change, restore the last working setting and test with frame generation disabled.
 
-## Если что-то пошло не так
+## Troubleshooting
 
-| Симптом | Что проверить |
+| Symptom | What to check |
 | --- | --- |
-| Лаунчер не открывается | Наличие WebView2 Runtime и полноту распаковки или установки. |
-| Не найдено ядро или игра | Пути в **Параметры → Папки** и наличие папок ядра рядом с лаунчером. |
-| GTX 10 не проходит проверку | Сообщение диагностики, модель видеокарты, драйвер, поддержку AVX2/D3D12 и свободное место. |
-| После смены ядра пропал прогресс | Проверьте, какое ядро выбрано, и путь к его сохранениям. Сначала сделайте копию данных. |
+| The launcher does not open | Verify that WebView2 Runtime is installed and the package was fully extracted or installed. |
+| The core or game folder cannot be found | Check **Settings → Folders** and make sure the core folders are next to the launcher. |
+| The GTX 10 compatibility check fails | Read the diagnostic message and check the GPU model, driver, AVX2 and D3D12 support, and free space. |
+| Saves are missing after switching cores | Check the selected core and its save location. Back up your data before moving anything. |
 
-Для отчёта в **Issues** укажите версию лаунчера и Windows, модель CPU и GPU, объём RAM и VRAM, версию драйвера, выбранное ядро и графические настройки. Добавьте шаги воспроизведения и нужный фрагмент журнала из лаунчера. Перед отправкой уберите из журнала личные пути и данные.
+Report bugs in [Issues](../../issues). Include your launcher and Windows versions, CPU and GPU models, RAM and VRAM, GPU driver version, selected core, graphics settings, and steps to reproduce. Add the relevant launcher log excerpt after removing personal paths and other private details.
 
-## Проверка загрузки и лицензии
+## Checksums, credits, and licenses
 
-В PowerShell выполните `Get-FileHash -Algorithm SHA256 -LiteralPath 'путь-к-файлу'` и сравните результат с SHA-256 для соответствующего файла из выпуска. Для содержимого распакованного комплекта используйте `SHA256SUMS.txt`.
+Run `Get-FileHash -Algorithm SHA256 -LiteralPath 'path-to-file'` in PowerShell and compare the result with the published SHA-256 for the download. The portable package also provides `SHA256SUMS.txt` for its contents.
 
-Ultra Core происходит от VODKA/larp. Ultra Core GTX основан на PascalVODKA v0.9.14. Авторство исходных проектов и сторонних компонентов сохраняется. Лицензии, сведения об изменениях и данные об архиве соответствующих исходников находятся в `LICENSE.txt`, `Notices/CHANGES-AND-SOURCES.md`, `Notices/SOURCE-COMPANION.txt` и `GTX10/Core/CREDITS.md` из комплекта. Сторонние графические SDK распространяются на собственных условиях.
-
+Ultra Core is derived from VODKA/larp. Ultra Core GTX is based on PascalVODKA v0.9.14. See the corresponding source archive for build instructions, original credits, and licenses. The distribution includes notices in `LICENSE.txt`, `Notices/CHANGES-AND-SOURCES.md`, `Notices/SOURCE-COMPANION.txt`, and `GTX10/Core/CREDITS.md`. Third-party graphics SDKs are subject to their own terms.
