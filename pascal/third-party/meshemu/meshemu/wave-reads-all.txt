@@ -1,1 +1,0 @@
-# meshemu-conv : lectures de vague de valeurs par thread prises comme uniformes (MESHEMU_WAVE_READS=all)
