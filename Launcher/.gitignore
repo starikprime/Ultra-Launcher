@@ -1,0 +1,7 @@
+launcher/node_modules/
+launcher/dist/
+launcher/src-tauri/target/
+*.pdb
+*.dmp
+*.log
+.env*

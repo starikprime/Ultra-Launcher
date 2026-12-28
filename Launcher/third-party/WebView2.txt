@@ -1,0 +1,1 @@
+Microsoft Edge WebView2 Runtime is not supplied with Ultra Launcher. The app uses the WebView2 COM bindings and loader. See https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution and https://learn.microsoft.com/microsoft-edge/webview2/how-to/static .

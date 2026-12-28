@@ -1,0 +1,78 @@
+/* Starik desktop layout */
+:root { --titlebar-height: 64px; --footer-height: 60px; --r: 10px; --r-in: 7px; }
+.app-frame .titlebar {
+  display:flex; flex:none; height:var(--titlebar-height); align-items:center;
+  justify-content:space-between; gap:12px; padding-inline-start:24px;
+  background:var(--bg-elevated); border-bottom:1px solid var(--border);
+}
+.starik-brand { display:flex; align-items:center; gap:4px; font-size:18px; letter-spacing:-.7px; color:var(--fg); white-space:nowrap; }
+.starik-brand > * { pointer-events:none; }
+.starik-brand svg { width:32px; height:32px; margin-right:6px; }
+.starik-brand strong { font-weight:850; }
+.starik-brand span { font-weight:500; }
+.starik-brand small { font-size:11px; font-weight:650; color:var(--fg-subtle); letter-spacing:0; align-self:center; margin-left:3px; }
+.titlebar .rail-nav { flex:0 1 auto; min-width:0; height:100%; flex-direction:row; align-items:center; margin:0; gap:clamp(2px, .7vw,12px); }
+.titlebar .nav-item { width:auto; flex:0 1 auto; min-width:0; padding:0 clamp(5px,.8vw,15px); height:100%; border-radius:0; font-size:13px; font-weight:600; gap:5px; background:none; color:var(--fg-muted); }
+.titlebar .nav-label { font:inherit; }
+.titlebar .nav-item > svg { display:none; }
+.titlebar .nav-item[aria-selected="true"] { color:var(--accent); background:none; box-shadow:inset 0 -3px var(--accent); }
+.titlebar .nav-item:hover:enabled { color:var(--accent); background:var(--accent-soft); }
+.titlebar .nav-meta { margin:0; }
+.titlebar .nav-pill { font-size:10px; padding:1px 5px; }
+.titlebar .win-controls { height:36px; }
+.titlebar .win-btn { width:36px; height:36px; border-radius:8px; }
+.app-frame .shell { display:flex; }
+.app-frame .workspace { flex:1; min-width:0; border-radius:0; --content-inset:clamp(16px,2.4vw,36px); --content-max-width:1250px; background:var(--bg); }
+.workspace .canvas-inner { width:100%; margin-inline:auto; padding-block:18px; }
+.workspace .page-title { font-size:26px; letter-spacing:-.65px; }
+.page-head:has(.coast:not([hidden])) { display:grid; grid-template-columns:1fr; grid-template-rows:auto auto; margin:0 0 12px; gap:0; }
+.coast:not([hidden]) { display:flex; flex-direction:column; justify-content:center; padding:22px 3.2%; gap:40px;
+  grid-area:1/1; min-height:clamp(166px,25vh,220px); background:#192154 url('./coast.svg') center / 100% 100% no-repeat;
+  border-radius:18px; color:white; box-shadow:0 5px 16px #132e6010; }
+.game-name { font-family:var(--font-display); font-weight:800; letter-spacing:-.04em; font-size:clamp(26px,3.55vw,44px); line-height:1.04; align-self:flex-start; }
+.game-name b { color:#ffb1b2; font-weight:900; }
+.coast:not([hidden]) ~ .page-meta { grid-area:1/1; margin:0; padding-inline:3.2%; align-self:center; transform:translateY(-3px); color:#e4ecff; font-weight:500; font-size:13px; pointer-events:none; }
+.coast:not([hidden]) ~ .page-title { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.coast:not([hidden]) ~ #play-facts:not([hidden]) { grid-area:2/1; display:flex; gap:6px 22px; align-items:center; justify-content:center; margin:12px 0 0; padding:0; flex-wrap:wrap; }
+#play-facts .fact-item { font-size:12px; font-weight:550; }
+#starik-launch { align-self:flex-start; }
+#starik-launch .btn { height:41px; color:#152452; background:white; font-size:14px; font-weight:750; }
+#starik-launch .btn-launch { min-width:132px; border-radius:12px 0 0 12px; }
+#starik-launch #launch-more { border-left:1px solid #dfe5f2; border-radius:0 12px 12px 0; width:38px; }
+#starik-launch #launch-more svg { transform:none; }
+#starik-launch .btn:hover:enabled { background:#e4ecff; }
+#starik-launch .launch-group { anchor-name:--starik-launch; }
+#starik-launch #launch-menu { position-anchor:--starik-launch; inset:auto; top:anchor(bottom); left:anchor(left); margin:6px 0; position-try-fallbacks:flip-block; background:var(--bg-elevated); }
+.app-frame .actionbar { background:var(--bg-elevated); padding-inline:var(--content-inset,24px); }
+.actionbar:not(:has(.launch-group)):has(#foot-status[hidden]) { display:none; }
+.play-stack { gap:12px; }
+.play-stack .quick-card { background:var(--bg-elevated); border:1px solid var(--border); padding:4px 20px; border-radius:16px; }
+.play-stack .section-title { font-size:16px; letter-spacing:-.02em; text-transform:none; color:var(--fg); font-weight:720; }
+.play-stack .section-head { padding:8px 0 10px; align-items:center; }
+.play-stack .profile-strip { display:flex; align-items:center; gap:16px; flex-wrap:wrap; padding-block:10px; }
+.profile-strip .section-title { display:flex; align-items:center; gap:9px; font-size:14px; }
+.profile-strip .section-title svg { color:var(--accent); }
+.profile-strip .select-wrap { max-width:min(36vw,300px); }
+.profile-strip .link-btn { margin-inline-start:auto; }
+.play-stack .link-btn { color:var(--accent); }
+.play-stack .quick-item { padding-block:9px; }
+.play-stack .quick-copy { flex-basis:160px; }
+.play-stack .quick-label { font-size:14px; font-weight:650; }
+.play-stack .quick-hint { font-size:12px; }
+.play-stack .quick-item:last-child { border-bottom:0; }
+@media (max-width:950px) {
+  .starik-brand span { display:none; }
+  .titlebar .rail-nav { gap:2px; }
+}
+@media (max-width:860px) {
+  .titlebar .nav-item > svg { display:block; width:18px; height:18px; color:inherit; }
+  .titlebar .nav-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .titlebar .nav-item { padding-inline:clamp(7px,1.55vw,15px); }
+}
+@media (max-width:640px) {
+  .starik-brand strong,.starik-brand small { display:none; }
+  .app-frame .titlebar { gap:4px; padding-inline-start:8px; }
+  .titlebar .win-btn { width:28px; }
+  .titlebar .nav-item { padding-inline:5px; }
+  .profile-strip .select-wrap { max-width:100%; }
+}

@@ -1,0 +1,26 @@
+// Product information for the Ultra distribution, not a copyright assignment.
+1 VERSIONINFO
+ FILEVERSION 1,5,0,5
+ PRODUCTVERSION 1,5,0,5
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "CompanyName", "Starik (Ultra project)\0"
+   VALUE "ProductName", "Ultra Launcher\0"
+   VALUE "FileDescription", "Ultra Core\0"
+   VALUE "FileVersion", "1.5.0 R5\0"
+   VALUE "ProductVersion", "1.5.0 R5\0"
+   VALUE "InternalName", "UltraCore.exe\0"
+   VALUE "OriginalFilename", "UltraCore.exe\0"
+   VALUE "Comments", "Ultra changes by Starik with assistance from Codex (OpenAI). See third-party notices.\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END

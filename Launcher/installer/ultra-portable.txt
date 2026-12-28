@@ -1,0 +1,1 @@
+Ultra Launcher 1.5.0 - isolated user data in this folder.

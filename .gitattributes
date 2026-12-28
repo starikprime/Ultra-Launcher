@@ -1,0 +1,3 @@
+# Preserve byte hashes of manifests, shader sources and embedded binaries.
+* -text
+

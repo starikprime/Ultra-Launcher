@@ -1,0 +1,4 @@
+Ultra Launcher 1.5.0 • Windows x64
+Source companion: Ultra-Source.zip
+Contains launcher, Ultra Core, build scripts, dependency sources and notices.
+Separate third-party components keep their own license terms.

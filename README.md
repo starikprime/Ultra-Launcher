@@ -1,65 +1,39 @@
-![Ultra Launcher banner](./Ultra-Launcher-GitHub.png)
+![Ultra Launcher](./Ultra-Launcher-GitHub.png)
 
-# Ultra Launcher 1.5.0 Beta
+# Ultra Launcher 1.5.0 Beta 2
 
-**Windows x64 · Beta testing · Built with low-end PCs in mind**
+**Windows x64 · Ultra Core** · [Русская инструкция](README.ru.md) · [Downloads](https://github.com/starikprime/Ultra-Launcher/releases/tag/v1.5.0-beta.2)
 
-Ultra Launcher is a Windows game launcher with two cores. The project prioritizes consistent frame times and practical graphics settings for low-end PCs. The entire release is in beta. Crashes, visual artifacts, and hardware incompatibilities are possible. Performance depends on your hardware, drivers, and settings.
+Ultra Launcher manages game profiles, saves, graphics settings, native mods and shader preparation. Both Windows packages include Ultra Core and its graphics libraries. You need your own compatible game installation. Game files and personal data are not included.
 
-## Choose a package
+## Download
 
-| Use case | File or mode |
+| Package | Use |
 | --- | --- |
-| Install with a setup wizard | `UltraLauncher-1.5.0-Private-Full-Setup-x64.exe` |
-| Run from a standalone folder | Extract the complete `UltraLauncher-1.5.0-Private-Full-RTX-GTX10.zip`, then open `Ultra Launcher.exe`. |
-| Standard mode | **Ultra Core** is the default core at `UltraCore/UltraCore.exe`. |
-| Test on a GeForce GTX 10 card | **Ultra Core GTX (Experimental)** is at `GTX10/Core/UltraCoreGTX.exe`. Enable it in the launcher after the compatibility check. |
+| [Windows installer](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta.2/UltraLauncher-1.5.0-Setup-x64.exe) | Install in a new empty folder. Use the Start menu shortcut to launch. |
+| [Portable ZIP](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta.2/UltraLauncher-1.5.0-Portable-x64.zip) | Extract the entire archive to a writable folder and run **Ultra Launcher.exe**. |
+| [Source package](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta.2/Ultra-Source.zip) | Includes the launcher, Ultra Core, build scripts, runtime assets and dependency sources. |
+| [SHA-256 checksums](https://github.com/starikprime/Ultra-Launcher/releases/download/v1.5.0-beta.2/SHA256SUMS.txt) | Compare with `Get-FileHash` in PowerShell. |
 
-See the [1.5.0 Beta release](https://github.com/starikprime/Ultra-Launcher/releases/tag/v1.5.0-beta) for available downloads. You need a compatible game installation. Game files and user data are separate from the launcher.
+## First launch
 
-## Before you start
+1. Use 64-bit Windows, Microsoft Edge WebView2 Runtime, an x86-64-v3 CPU and a compatible Direct3D 12 GPU with a current driver. Back up your saves before upgrading.
+2. Install or extract outside the game folder, preferably on an SSD. Leave room for the shader cache. Keep `UltraCore` and `ultra-portable.txt` alongside the launcher.
+3. In **Settings → Folders**, select your game folder. If prompted, select `UltraCore/UltraCore.exe`. Check the profile and cache paths before importing saves.
+4. Prepare shaders and select **Play**. The first run can take time. **F9** shows performance, **F10** opens in-game settings.
 
-- Use 64-bit Windows with Microsoft Edge WebView2 Runtime and an up-to-date driver for your GPU.
-- The main core requires an x86-64-v3 CPU. On RTX hardware, leave GTX 10 mode disabled.
-- Back up your saves before upgrading. Use a separate folder if you want to compare two versions.
+## Performance and troubleshooting
 
-## Install and launch
+This beta changes input polling, defers optional background work after slow frames, and adjusts recovery from frame generation errors. Performance and available graphics features depend on your hardware, settings and drivers. High frame generation multipliers can still cause visual artifacts or stuttering.
 
-1. **Setup:** Run the installer and choose a destination outside the game folder. Open Ultra Launcher from the installation folder when setup completes.
-2. **Portable:** Extract the entire ZIP into a separate folder outside the game folder. Keep `UltraCore`, `GTX10`, and `ultra-portable.txt` alongside `Ultra Launcher.exe`. Open the launcher.
-3. Go to **Settings → Folders** and select the existing game folder. The launcher detects the standard core automatically. If it asks for the core path, select `UltraCore/UltraCore.exe`.
-4. Return to the home screen and select **Play**. The first launch may take longer while shaders are prepared.
+- For a baseline, disable frame generation and test the same scene after shader warm-up. Compare input response and frame times as well as FPS.
+- If the launcher will not open, check WebView2 and extract the complete ZIP again into a new folder.
+- If the game closes, review `logs/launcher.log` and test with native mods disabled. Remove personal paths before sharing diagnostics.
 
-## GeForce GTX 10 (Experimental)
+## Development and licenses
 
-This mode targets desktop GTX 1050, 1050 Ti, 1060, 1070, 1070 Ti, 1080, and 1080 Ti cards. Compatibility with physical GTX 10 hardware has yet to be verified for this package.
+[Build instructions](LAPTOP.md) · [Release notes](Runtime/RELEASE_NOTES.md) · [Project license](LICENSE.txt) · [Third-party notices](Runtime/Notices/THIRD-PARTY.md)
 
-1. Open **Settings → Graphics** and enable **GeForce GTX 10 (Experimental)**.
-2. Wait while the launcher checks the files, CPU, GPU, and Direct3D 12 support. This mode requires an x86-64-v3 CPU with AVX2, D3D12 with Shader Model 6.6 and Enhanced Barriers, and at least 12 GiB of free space for the check. At least 6 GiB of VRAM is recommended.
-3. If the check passes, choose an FSR quality mode, return to the home screen, and select **Play**. The launcher selects the GTX core automatically.
-4. To return to Ultra Core, close the game, disable GTX 10 mode, and select **Play** again.
+The project license applies to the project code. Bundled third-party libraries are subject to their own terms, including the [NVIDIA RTX SDK license](Runtime/Notices/NVIDIA-DLSS-LICENSE.txt). Use those components with this application under the applicable vendor terms.
 
-The GTX 10 profile uses Series S settings, 1920 × 1080 output, FSR, and a 30 FPS cap with frame generation disabled. It keeps saves and cache in `GTX10/Pascal-Data` and `GTX10/Pascal-Cache`. Progress does not transfer automatically between cores.
-
-## Tune for a low-end PC
-
-1. Start with a 30 FPS cap. If performance is uneven in standard mode, reduce the resolution or select an upscaling mode supported by your core and hardware.
-2. Change one setting at a time and compare the same scene after shader warm-up. Check frame times and stutter alongside average FPS. In standard mode, **F9** opens the performance overlay.
-3. If crashes start after a change, restore the last working setting and test with frame generation disabled.
-
-## Troubleshooting
-
-| Symptom | What to check |
-| --- | --- |
-| The launcher does not open | Verify that WebView2 Runtime is installed and the package was fully extracted or installed. |
-| The core or game folder cannot be found | Check **Settings → Folders** and make sure the core folders are next to the launcher. |
-| The GTX 10 compatibility check fails | Read the diagnostic message and check the GPU model, driver, AVX2 and D3D12 support, and free space. |
-| Saves are missing after switching cores | Check the selected core and its save location. Back up your data before moving anything. |
-
-Report bugs in [Issues](../../issues). Include your launcher and Windows versions, CPU and GPU models, RAM and VRAM, GPU driver version, selected core, graphics settings, and steps to reproduce. Add the relevant launcher log excerpt after removing personal paths and other private details.
-
-## Checksums, credits, and licenses
-
-Run `Get-FileHash -Algorithm SHA256 -LiteralPath 'path-to-file'` in PowerShell and compare the result with the published SHA-256 for the download. The portable package also provides `SHA256SUMS.txt` for its contents.
-
-Ultra Core is derived from VODKA/larp. Ultra Core GTX is based on PascalVODKA v0.9.14. See the corresponding source archive for build instructions, original credits, and licenses. The distribution includes notices in `LICENSE.txt`, `Notices/CHANGES-AND-SOURCES.md`, `Notices/SOURCE-COMPANION.txt`, and `GTX10/Core/CREDITS.md`. Third-party graphics SDKs are subject to their own terms.
+Ultra project by Starik. Development assisted by Codex (OpenAI).
